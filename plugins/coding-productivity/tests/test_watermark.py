@@ -35,24 +35,24 @@ def _store(tmp_dir):
 # ── resolve ──────────────────────────────────────────────────────────────────
 
 def test_resolve_uses_the_repo_latest_commit():
-    assert watermark.resolve("2026-10-01T00:00:00Z", "2026-10-30T00:00:00Z", None)[0] \
-        == "2026-10-01T00:00:00Z"
+    assert watermark.resolve("2026-10-01T00:00:00Z", None)[0] == "2026-10-01T00:00:00Z"
 
 
-def test_resolve_falls_back_to_the_store_for_a_repo_with_no_commits():
-    since, why = watermark.resolve(None, "2026-10-30T00:00:00Z", None)
-    assert since == "2026-10-30T00:00:00Z" and "--full" in why
+def test_resolve_takes_the_full_history_of_a_repo_with_no_commits():
+    # A repo added mid-month must not start from the store's latest commit.
+    assert watermark.resolve(None, None) == (
+        None, "no commit of this repo in storage, so its full history")
 
 
 def test_resolve_resumes_the_window_of_an_unfinished_run():
     ckpt = {"phase": "commits", "run_since": "2026-09-30T00:00:00Z"}
-    assert watermark.resolve("2026-10-30T00:00:00Z", None, ckpt)[0] == "2026-09-30T00:00:00Z"
+    assert watermark.resolve("2026-10-30T00:00:00Z", ckpt)[0] == "2026-09-30T00:00:00Z"
     # An unfinished full run resumes as a full run.
-    assert watermark.resolve("2026-10-30T00:00:00Z", None, {"run_since": ""})[0] is None
+    assert watermark.resolve("2026-10-30T00:00:00Z", {"run_since": ""})[0] is None
 
 
 def test_resolve_warns_about_a_checkpoint_without_a_window():
-    since, why = watermark.resolve("2026-10-30T00:00:00Z", None, {"phase": "commits"})
+    since, why = watermark.resolve("2026-10-30T00:00:00Z", {"phase": "commits"})
     assert since == "2026-10-30T00:00:00Z" and "--since" in why
 
 
@@ -96,7 +96,7 @@ def test_github_each_repo_starts_from_its_own_latest_commit(tmp_dir, monkeypatch
     assert seen == {
         "acme/a": "2026-10-30T17:34:01Z",
         "Acme/B": "2026-10-01T21:37:19Z",        # not Oct 30: the gap this fixes
-        "acme/new": "2026-10-30T17:34:01Z",      # no commits: store fallback
+        "acme/new": None,                        # no commits: full history
     }
 
 
@@ -161,5 +161,5 @@ def test_gitlab_each_project_starts_from_its_own_latest_commit(tmp_dir, monkeypa
     with patch.object(checkpoint, "_CHECKPOINT_DIR", tmp_dir / "ckpt"):
         extract_gitlab.run(extract_gitlab.Config(cfg), single_project=None, since=None,
                            until=None, batch_size=10, store_latest="2026-10-30T17:34:01Z")
-    expected = {1: "2026-10-30T17:34:01Z", 2: "2026-10-01T21:37:19Z", 3: "2026-10-30T17:34:01Z"}
+    expected = {1: "2026-10-30T17:34:01Z", 2: "2026-10-01T21:37:19Z", 3: None}
     assert seen_commits == expected and seen_mrs == expected

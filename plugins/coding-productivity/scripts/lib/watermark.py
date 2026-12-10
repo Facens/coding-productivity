@@ -34,31 +34,31 @@ def latest_commit(storage, where: str = "", params: Optional[dict] = None) -> Op
     try:
         rows = storage.query(sql, params or None)
     except Exception as exc:
-        # Loud: for one repo, None means "fall back to the store's latest
-        # commit", which is the gap this module exists to prevent.
+        # Loud: for one repo, None means "no commit of this repo stored", so
+        # its full history is extracted again (SHA dedup keeps that safe).
         print(f"  Warning: could not read the latest commit ({exc})", flush=True)
         return None
     return _iso(rows[0].get("latest")) if rows else None
 
 
-def resolve(repo_latest: Optional[str], store_latest: Optional[str],
-            ckpt: Optional[dict]) -> tuple[Optional[str], str]:
+def resolve(repo_latest: Optional[str], ckpt: Optional[dict]) -> tuple[Optional[str], str]:
     """``(since, why)`` for one repo of an incremental run (no ``--since``, no ``--full``).
 
     *ckpt* is the repo's checkpoint, if its last run did not finish. A
     ``run_since`` of ``""`` means that run had no lower bound.
+
+    A repo with no stored commit and no checkpoint is new to the dataset: its
+    start is ``None``, its full history. The store's latest commit says nothing
+    about it, and starting there would skip the months before it.
     """
     if ckpt and "run_since" in ckpt:
         return ckpt["run_since"] or None, "resuming its unfinished run"
     if ckpt:
         # Left by a version that did not record its window.
-        return repo_latest or store_latest, (
+        return repo_latest, (
             "unfinished run of an earlier version: if its commits phase did not "
             "finish, rerun this repo with an explicit --since"
         )
     if repo_latest:
         return repo_latest, "latest commit of this repo"
-    return store_latest, (
-        "no commit of this repo in storage, so the latest commit in storage; "
-        "extract it alone with --full for its history"
-    )
+    return None, "no commit of this repo in storage, so its full history"

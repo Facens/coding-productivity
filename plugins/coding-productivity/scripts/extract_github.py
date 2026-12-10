@@ -722,9 +722,9 @@ def main(argv: list[str] | None = None) -> None:
     storage.create_tables()
 
     # ── Auto-since (incremental by default) ─────────────────────────────
-    # Per repo, from its own latest commit (lib/watermark.py). The store's
-    # latest commit is only the fallback for a repo with none; with an empty
-    # store everything is extracted in full. SHA dedup handles any overlap.
+    # Per repo, from its own latest commit (lib/watermark.py). A repo with none
+    # is extracted in full; with an empty store everything is. SHA dedup
+    # handles any overlap.
     auto_since = not args.since and not args.full
     store_latest = watermark.latest_commit(storage) if auto_since else None
     if store_latest:
@@ -778,7 +778,6 @@ def main(argv: list[str] | None = None) -> None:
                     since, why = watermark.resolve(
                         watermark.latest_commit(
                             storage, "LOWER(project_path) = $repo", {"repo": repo_slug.lower()}),
-                        store_latest,
                         checkpoint.load(repo_slug.replace("/", "_"), quiet=True),
                     )
                     print(f"\n[{repo_slug}] Since: {since or '(all)'} ({why})", flush=True)

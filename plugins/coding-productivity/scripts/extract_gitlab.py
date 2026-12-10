@@ -439,8 +439,9 @@ def run(
     """Execute the full GitLab extraction pipeline.
 
     With *since* unset and *store_latest* set (an incremental run), each
-    project starts from its own latest stored commit, *store_latest* being the
-    fallback for a project with none (lib/watermark.py).
+    project starts from its own latest stored commit, and one with none from
+    its full history (lib/watermark.py); *store_latest* only says the store has
+    data.
     """
 
     # ── Validate config ──────────────────────────────────────────────────
@@ -548,7 +549,6 @@ def run(
             project_since, why = watermark.resolve(
                 watermark.latest_commit(
                     storage, "project_id = $pid", {"pid": str(project["id"])}),
-                store_latest,
                 cp,
             )
             print(f"  Since: {project_since or '(all)'} ({why})", flush=True)
@@ -649,8 +649,8 @@ def main() -> None:
         sys.exit(1)
 
     # ── Auto-since (incremental by default) ─────────────────────────
-    # Per project, from its own latest commit (lib/watermark.py); the store's
-    # latest commit is the fallback for a project with none.
+    # Per project, from its own latest commit (lib/watermark.py); a project
+    # with none is extracted in full.
     store_latest = None
     if not args.since and not args.full:
         try:
