@@ -194,7 +194,9 @@ class GitLabClient:
         if since:
             params["since"] = since
         if until:
-            params["until"] = until
+            # A bare date means the whole day, as in the GitHub client: GitLab
+            # reads "2026-11-30" as midnight, which drops the last day.
+            params["until"] = f"{until}T23:59:59Z" if len(until) == 10 else until
         if ref_name:
             params["ref_name"] = ref_name
 
