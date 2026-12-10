@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.2
+
+Three extraction gaps lost real commits. Found on a production dataset: four repos added mid-month had no history for that month, a developer's commits were missing, and one GitLab run stored commits without their diffs.
+
+### Fixed
+
+- The bot filter dropped people with a GitHub or GitLab privacy address. `is_bot()` treated any email containing "noreply" as a bot, so `255112225+aamoni@users.noreply.github.com`, a real developer, was dropped at extraction. An address on `users.noreply.<host>` is now a person unless it contains `[bot]`, is in `BOT_EMAILS`, or is renovate's `29139614+` id. Bare service addresses (`noreply@github.com`, `noreply@anthropic.com`, `no-reply@...`) stay bots.
+- A repo added to `REPOS` got no history. With no stored commits and no checkpoint, it started from the latest commit of the whole store, so a repo added mid-month skipped that month and everything before it, and the run only said "No commits in date range". It now starts from its full history (SHA dedup handles overlap). `watermark.resolve()` no longer takes `store_latest`.
+- A failed fetch lost commits silently. `extract_github.py` skipped a commit when `get_commit_detail` returned nothing (retries exhausted on a connection error or 5xx). `extract_gitlab.py` stored a commit without diffs when `get_commit_diff` failed, because a failed request and an empty diff both returned `[]`; this happened during a DNS outage. `get_commit_diff` now returns `None` on failure and `[]` only for an empty diff. A commit whose fetch fails is retried once at the end of the repo's commit pass; if it still fails the repo fails, keeping its checkpoint (GitHub drops the resume position so the next run does not skip past it), and the next run stores what is missing.
+- The extractors now exit non-zero when a repo failed. `extract_github.py` swallowed the repo error and exited 0, so a runner counted the month as done. `extract_gitlab.py` stopped the whole run on the first error; a failed project is now reported, the others still run, and the exit code is 1.
+
 ## 0.16.1
 
 Incremental extraction no longer loses history after an interrupted run, and `rebase` reads its inputs in bulk on BigQuery.
