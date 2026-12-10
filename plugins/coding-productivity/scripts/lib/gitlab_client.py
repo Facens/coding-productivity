@@ -201,11 +201,15 @@ class GitLabClient:
         for commit in self._paginate(f"/projects/{project_id}/repository/commits", params):
             yield commit
 
-    def get_commit_diff(self, project_id: int, sha: str) -> list[dict]:
-        """Return the file-level diff list for a single commit."""
+    def get_commit_diff(self, project_id: int, sha: str) -> Optional[list[dict]]:
+        """Return the file-level diff list for a single commit.
+
+        ``None`` when the request failed (the caller must not treat the commit
+        as diff-less); ``[]`` only for a commit the server says has no diff.
+        """
         resp = self._request(f"/projects/{project_id}/repository/commits/{sha}/diff")
         if resp is None:
-            return []
+            return None
         return resp.json()
 
     def get_merge_requests(

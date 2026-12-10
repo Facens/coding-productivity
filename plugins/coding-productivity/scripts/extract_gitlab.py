@@ -141,6 +141,82 @@ def _extract_commits(
     skipped_bots = 0
     skipped_no_diff = 0
 
+    failed: list[tuple[dict, str]] = []  # diff request failed: retried after the pass
+
+    def _store(commit: dict, branch_name: str, diff_files: list[dict]) -> None:
+        """Queue one commit with its diffs; write a full batch."""
+        nonlocal total_commits, total_diffs
+        sha = commit["id"]
+        # Build commit record
+        stats = commit.get("stats", {})
+        record = {
+            "commit_sha": sha,
+            "project_id": str(project_id),
+            "project_name": project_name,
+            "project_path": project_path,
+            "author_name": commit.get("author_name"),
+            "author_email": commit.get("author_email"),
+            "committer_name": commit.get("committer_name"),
+            "committer_email": commit.get("committer_email"),
+            "authored_date": _parse_date(commit.get("authored_date")),
+            "committed_date": _parse_date(commit.get("committed_date")),
+            "created_at": _parse_date(commit.get("created_at")),
+            "branch_name": branch_name,
+            "title": (commit.get("title") or "")[:1000],
+            "message": (commit.get("message") or "")[:5000],
+            "additions": stats.get("additions", 0),
+            "deletions": stats.get("deletions", 0),
+            "total_changes": stats.get("total", 0),
+            "parent_ids": ",".join(commit.get("parent_ids", [])),
+            "web_url": commit.get("web_url"),
+            "extracted_at": extracted_at,
+        }
+
+        # Anonymization: resolve merges then hash
+        orig_name = record["author_name"] or ""
+        orig_email = record["author_email"] or ""
+        if anon_key is not None:
+            anonymize.hash_record(record, _IDENTITY_COLS_COMMIT, anon_key, merges)
+            # Store reverse mapping
+            hashed_val = record["author_email"]
+            anonymize.build_or_update_mapping(
+                orig_name, orig_email, hashed_val, _MAPPING_PATH,
+            )
+
+        commits_batch.append(record)
+
+        # Build diff records
+        for df in diff_files:
+            diff_text = df.get("diff", "")
+            adds, dels = _count_diff_lines(diff_text)
+            diff_record = {
+                "commit_sha": sha,
+                "file_path": df.get("new_path") or df.get("old_path"),
+                "old_path": df.get("old_path"),
+                "new_path": df.get("new_path"),
+                "diff": diff_text[:50000],
+                "new_file": df.get("new_file", False),
+                "renamed_file": df.get("renamed_file", False),
+                "deleted_file": df.get("deleted_file", False),
+                "additions": adds,
+                "deletions": dels,
+                "extracted_at": extracted_at,
+            }
+            diffs_batch.append(diff_record)
+
+        # Flush batch
+        if len(commits_batch) >= batch_size:
+            storage.insert_batch("commits", commits_batch)
+            storage.insert_batch("diffs", diffs_batch)
+            total_commits += len(commits_batch)
+            total_diffs += len(diffs_batch)
+            print(
+                f"    Stored {total_commits} commits, {total_diffs} diffs so far...",
+                flush=True,
+            )
+            commits_batch.clear()
+            diffs_batch.clear()
+
     for branch_name in active_branches:
         for commit in client.get_commits(
             project_id, since=since, until=until, ref_name=branch_name
@@ -170,81 +246,30 @@ def _extract_commits(
                 skipped_bots += 1
                 continue
 
-            # Fetch diff (also skips merge commits with no diff)
+            # Fetch diff. None = the request failed: never store the commit
+            # without its diff, and never drop it silently; retried below.
             diff_files = client.get_commit_diff(project_id, sha)
+            if diff_files is None:
+                print(f"  Could not fetch the diff of {sha[:10]}, will retry", flush=True)
+                failed.append((commit, branch_name))
+                continue
+            # [] = a commit that really has no diff (e.g. a merge commit).
             if not diff_files:
                 skipped_no_diff += 1
                 continue
 
-            # Build commit record
-            stats = commit.get("stats", {})
-            record = {
-                "commit_sha": sha,
-                "project_id": str(project_id),
-                "project_name": project_name,
-                "project_path": project_path,
-                "author_name": commit.get("author_name"),
-                "author_email": commit.get("author_email"),
-                "committer_name": commit.get("committer_name"),
-                "committer_email": commit.get("committer_email"),
-                "authored_date": _parse_date(commit.get("authored_date")),
-                "committed_date": _parse_date(commit.get("committed_date")),
-                "created_at": _parse_date(commit.get("created_at")),
-                "branch_name": branch_name,
-                "title": (commit.get("title") or "")[:1000],
-                "message": (commit.get("message") or "")[:5000],
-                "additions": stats.get("additions", 0),
-                "deletions": stats.get("deletions", 0),
-                "total_changes": stats.get("total", 0),
-                "parent_ids": ",".join(commit.get("parent_ids", [])),
-                "web_url": commit.get("web_url"),
-                "extracted_at": extracted_at,
-            }
+            _store(commit, branch_name, diff_files)
 
-            # Anonymization: resolve merges then hash
-            orig_name = record["author_name"] or ""
-            orig_email = record["author_email"] or ""
-            if anon_key is not None:
-                anonymize.hash_record(record, _IDENTITY_COLS_COMMIT, anon_key, merges)
-                # Store reverse mapping
-                hashed_val = record["author_email"]
-                anonymize.build_or_update_mapping(
-                    orig_name, orig_email, hashed_val, _MAPPING_PATH,
-                )
-
-            commits_batch.append(record)
-
-            # Build diff records
-            for df in diff_files:
-                diff_text = df.get("diff", "")
-                adds, dels = _count_diff_lines(diff_text)
-                diff_record = {
-                    "commit_sha": sha,
-                    "file_path": df.get("new_path") or df.get("old_path"),
-                    "old_path": df.get("old_path"),
-                    "new_path": df.get("new_path"),
-                    "diff": diff_text[:50000],
-                    "new_file": df.get("new_file", False),
-                    "renamed_file": df.get("renamed_file", False),
-                    "deleted_file": df.get("deleted_file", False),
-                    "additions": adds,
-                    "deletions": dels,
-                    "extracted_at": extracted_at,
-                }
-                diffs_batch.append(diff_record)
-
-            # Flush batch
-            if len(commits_batch) >= batch_size:
-                storage.insert_batch("commits", commits_batch)
-                storage.insert_batch("diffs", diffs_batch)
-                total_commits += len(commits_batch)
-                total_diffs += len(diffs_batch)
-                print(
-                    f"    Stored {total_commits} commits, {total_diffs} diffs so far...",
-                    flush=True,
-                )
-                commits_batch.clear()
-                diffs_batch.clear()
+    # One more try for the commits whose diff failed, at the end of the pass.
+    still_failed: list[tuple[dict, str]] = []
+    for commit, branch_name in failed:
+        diff_files = client.get_commit_diff(project_id, commit["id"])
+        if diff_files is None:
+            still_failed.append((commit, branch_name))
+        elif not diff_files:
+            skipped_no_diff += 1
+        else:
+            _store(commit, branch_name, diff_files)
 
     # Flush remaining
     if commits_batch:
@@ -252,6 +277,16 @@ def _extract_commits(
         storage.insert_batch("diffs", diffs_batch)
         total_commits += len(commits_batch)
         total_diffs += len(diffs_batch)
+
+    if still_failed:
+        # Everything fetched is stored. The caller keeps the checkpoint, so the
+        # next run resumes this window and stores only the commits still missing.
+        shas = ", ".join(c["id"][:10] for c, _ in still_failed[:10])
+        more = f" (+{len(still_failed) - 10} more)" if len(still_failed) > 10 else ""
+        raise RuntimeError(
+            f"{len(still_failed)} commit diff(s) of {project_path} could not be "
+            f"fetched after a retry: {shas}{more}"
+        )
 
     # Summary
     skip_parts: list[str] = []
@@ -435,8 +470,11 @@ def run(
     until: str | None,
     batch_size: int = 500,
     store_latest: str | None = None,
-):
+) -> list[str]:
     """Execute the full GitLab extraction pipeline.
+
+    Returns the projects that failed (their checkpoints are kept); empty when
+    every project completed.
 
     With *since* unset and *store_latest* set (an incremental run), each
     project starts from its own latest stored commit, and one with none from
@@ -528,6 +566,7 @@ def run(
     grand_diffs = 0
     grand_mrs = 0
     grand_mr_commits = 0
+    failed_projects: list[str] = []
 
     for idx, project in enumerate(projects, 1):
         project_path = project["path_with_namespace"]
@@ -553,43 +592,49 @@ def run(
             )
             print(f"  Since: {project_since or '(all)'} ({why})", flush=True)
 
-        # Phase 1: commits & diffs
-        if not cp or cp.get("phase") != "mrs":
-            checkpoint.save(slug, {"phase": "commits", "run_since": project_since or ""})
-            c, d, _ = _extract_commits(
+        # A failure keeps the project's checkpoint (and its window), so the next
+        # run resumes it; the other projects still run, and the run exits non-zero.
+        try:
+            # Phase 1: commits & diffs
+            if not cp or cp.get("phase") != "mrs":
+                checkpoint.save(slug, {"phase": "commits", "run_since": project_since or ""})
+                c, d, _ = _extract_commits(
+                    client,
+                    storage,
+                    project,
+                    since=project_since,
+                    until=until,
+                    batch_size=batch_size,
+                    existing_shas=existing_shas,
+                    anon_key=anon_key,
+                    merges=merges,
+                    excluded=excluded_devs,
+                )
+                grand_commits += c
+                grand_diffs += d
+
+            # Phase 2: merge requests
+            checkpoint.save(slug, {"phase": "mrs"})
+            m, mc = _extract_merge_requests(
                 client,
                 storage,
                 project,
                 since=project_since,
                 until=until,
                 batch_size=batch_size,
-                existing_shas=existing_shas,
                 anon_key=anon_key,
                 merges=merges,
                 excluded=excluded_devs,
             )
-            grand_commits += c
-            grand_diffs += d
+            grand_mrs += m
+            grand_mr_commits += mc
 
-        # Phase 2: merge requests
-        checkpoint.save(slug, {"phase": "mrs"})
-        m, mc = _extract_merge_requests(
-            client,
-            storage,
-            project,
-            since=project_since,
-            until=until,
-            batch_size=batch_size,
-            anon_key=anon_key,
-            merges=merges,
-            excluded=excluded_devs,
-        )
-        grand_mrs += m
-        grand_mr_commits += mc
-
-        # Mark complete
-        checkpoint.save(slug, {"phase": "done"})
-        checkpoint.clear(slug)
+            # Mark complete
+            checkpoint.save(slug, {"phase": "done"})
+            checkpoint.clear(slug)
+        except Exception as exc:
+            print(f"  Fatal error in {project_path}: {exc}", flush=True)
+            failed_projects.append(project_path)
 
     # ── Summary ──────────────────────────────────────────────────────────
     storage.close()
@@ -600,7 +645,10 @@ def run(
     print(f"  Merge requests   : {grand_mrs}", flush=True)
     print(f"  MR-commit links  : {grand_mr_commits}", flush=True)
     print(f"  API requests     : {client.request_count}", flush=True)
+    if failed_projects:
+        print(f"  FAILED projects  : {', '.join(failed_projects)}", flush=True)
     print("=" * 60, flush=True)
+    return failed_projects
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
@@ -668,7 +716,7 @@ def main() -> None:
         sys.exit(1)
 
     try:
-        run(
+        failed = run(
             config,
             single_project=args.project,
             since=args.since,
@@ -678,6 +726,12 @@ def main() -> None:
         )
     except KeyboardInterrupt:
         print("\nExtraction interrupted by user.", flush=True)
+        sys.exit(1)
+
+    # The monthly runner treats exit 0 as done: a failed project must not.
+    if failed:
+        print(f"FAILED projects ({len(failed)}): {', '.join(failed)}",
+              file=sys.stderr, flush=True)
         sys.exit(1)
 
 
