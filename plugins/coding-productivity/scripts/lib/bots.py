@@ -40,10 +40,17 @@ BOT_EMAIL_PATTERNS: list[str] = [
     r".*\[bot\]@.*",
     r".*noreply@.*",
     r".*bot@.*",
-    r"^29139614\+.*@users\.noreply\.github\.com$",
+    r"^29139614\+.*",  # renovate's GitHub App account
 ]
 
 _compiled_patterns: list[re.Pattern] = [re.compile(p, re.IGNORECASE) for p in BOT_EMAIL_PATTERNS]
+
+# A privacy address a hosting platform gives a person who hides their email:
+# GitHub ``<id>+<login>@users.noreply.github.com`` or ``<login>@users.noreply.github.com``,
+# GitLab ``<login>@users.noreply.<host>``. The login is the person's, so the
+# word "noreply" in it says nothing about a bot.
+_PRIVACY_EMAIL = re.compile(r"^(?:\d+\+)?[^@\s]+@users\.noreply\.[a-z0-9.-]+$")
+_RENOVATE_ID = re.compile(r"^29139614\+", re.IGNORECASE)
 
 
 # ── Detection ─────────────────────────────────────────────────────────────────
@@ -59,8 +66,13 @@ def is_bot(name: str = "", email: str = "") -> bool:
     email_lower = email.strip().lower()
     if email_lower in BOT_EMAILS:
         return True
-    # Check email patterns (both local part and domain)
-    if "noreply" in email_lower or "[bot]" in email_lower:
+    if "[bot]" in email_lower or _RENOVATE_ID.match(email_lower):
+        return True
+    # A person's privacy address is a human unless it is one of the bots above.
+    if _PRIVACY_EMAIL.match(email_lower):
+        return False
+    # Bare service addresses (noreply@github.com, no-reply@..., ...noreply...).
+    if "noreply" in email_lower or "no-reply" in email_lower:
         return True
     for pattern in _compiled_patterns:
         if pattern.match(email_lower):

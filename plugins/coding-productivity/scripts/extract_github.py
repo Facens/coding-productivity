@@ -154,25 +154,12 @@ def _extract_commits(
     batch: list[dict] = []
     inserted = 0
     skipping = resume_after is not None
+    # Commits whose detail could not be fetched; retried once after the pass.
+    failed: list[dict] = []
 
-    for idx, commit_stub in enumerate(raw_commits, 1):
+    def _add(commit_stub: dict, detail: dict) -> None:
+        """Turn a fetched commit into a record and queue it (bots are dropped)."""
         sha = commit_stub["sha"]
-
-        # Fast-forward past already-checkpointed commits.
-        if skipping:
-            if sha == resume_after:
-                skipping = False
-            continue
-
-        # Dedup against storage.
-        if sha in existing_shas:
-            continue
-
-        # Fetch full commit detail (includes file patches and stats).
-        detail = client.get_commit_detail(repo, sha)
-        if detail is None:
-            continue
-
         git_commit = detail.get("commit", {})
         author_info = git_commit.get("author", {})
         committer_info = git_commit.get("committer", {})
@@ -185,7 +172,7 @@ def _extract_commits(
 
         # Bot filter (before anonymization so we match on real names).
         if bots.is_bot(name=author_name, email=author_email):
-            continue
+            return
 
         authored_date = author_info.get("date")
         committed_date = committer_info.get("date")
@@ -230,20 +217,69 @@ def _extract_commits(
         batch.append(record)
         existing_shas.add(sha)
 
-        # Flush batch.
-        if len(batch) >= batch_size:
-            storage.insert_batch("commits", batch)
-            inserted += len(batch)
-            _progress(repo, "commits", inserted, total)
-            checkpoint.save(slug, {"phase": "commits", "last_sha": sha})
-            batch = []
-
-    # Flush remaining.
-    if batch:
+    def _flush(last_sha: str) -> None:
+        nonlocal batch, inserted
         storage.insert_batch("commits", batch)
         inserted += len(batch)
         _progress(repo, "commits", inserted, total)
-        checkpoint.save(slug, {"phase": "commits", "last_sha": batch[-1]["commit_sha"]})
+        if failed:
+            # A commit before last_sha is still missing: do not let a resume
+            # skip past it. The next run rescans the window (SHA dedup).
+            checkpoint.save(slug, {"phase": "commits"})
+        else:
+            checkpoint.save(slug, {"phase": "commits", "last_sha": last_sha})
+        batch = []
+
+    for idx, commit_stub in enumerate(raw_commits, 1):
+        sha = commit_stub["sha"]
+
+        # Fast-forward past already-checkpointed commits.
+        if skipping:
+            if sha == resume_after:
+                skipping = False
+            continue
+
+        # Dedup against storage.
+        if sha in existing_shas:
+            continue
+
+        # Fetch full commit detail (includes file patches and stats).
+        detail = client.get_commit_detail(repo, sha)
+        if detail is None:
+            print(f"[{repo}] Could not fetch commit {sha[:10]}, will retry", flush=True)
+            failed.append(commit_stub)
+            continue
+
+        _add(commit_stub, detail)
+
+        # Flush batch.
+        if len(batch) >= batch_size:
+            _flush(sha)
+
+    # One more try for the commits that failed, at the end of the pass.
+    still_failed: list[dict] = []
+    for commit_stub in failed:
+        detail = client.get_commit_detail(repo, commit_stub["sha"])
+        if detail is None:
+            still_failed.append(commit_stub)
+        else:
+            _add(commit_stub, detail)
+
+    # Flush remaining (before raising, so what was fetched is kept).
+    failed[:] = still_failed
+    if batch:
+        _flush(batch[-1]["commit_sha"])
+
+    if still_failed:
+        # The checkpoint stays, without a resume position: the next run
+        # rescans the window and stores only the commits still missing.
+        checkpoint.save(slug, {"phase": "commits"})
+        shas = ", ".join(c["sha"][:10] for c in still_failed[:10])
+        more = f" (+{len(still_failed) - 10} more)" if len(still_failed) > 10 else ""
+        raise RuntimeError(
+            f"{len(still_failed)} commit(s) of {repo} could not be fetched "
+            f"after a retry: {shas}{more}"
+        )
 
     print(f"[{repo}] Commits done: {inserted:,} new", flush=True)
     return inserted
@@ -650,7 +686,8 @@ def _process_repo(
 
     except Exception as exc:
         print(f"[{repo}] Fatal error: {exc}", flush=True)
-        # Checkpoint is preserved so we can resume.
+        # Checkpoint is preserved so we can resume. main() exits non-zero.
+        stats["error"] = str(exc)
 
     return stats
 
@@ -722,9 +759,9 @@ def main(argv: list[str] | None = None) -> None:
     storage.create_tables()
 
     # ── Auto-since (incremental by default) ─────────────────────────────
-    # Per repo, from its own latest commit (lib/watermark.py). The store's
-    # latest commit is only the fallback for a repo with none; with an empty
-    # store everything is extracted in full. SHA dedup handles any overlap.
+    # Per repo, from its own latest commit (lib/watermark.py). A repo with none
+    # is extracted in full; with an empty store everything is. SHA dedup
+    # handles any overlap.
     auto_since = not args.since and not args.full
     store_latest = watermark.latest_commit(storage) if auto_since else None
     if store_latest:
@@ -769,6 +806,7 @@ def main(argv: list[str] | None = None) -> None:
             print(line, flush=True)
 
     totals: dict = {"commits": 0, "diffs": 0, "prs": 0, "pr_commits": 0}
+    failed_repos: list[str] = []
 
     try:
         with storage:
@@ -778,7 +816,6 @@ def main(argv: list[str] | None = None) -> None:
                     since, why = watermark.resolve(
                         watermark.latest_commit(
                             storage, "LOWER(project_path) = $repo", {"repo": repo_slug.lower()}),
-                        store_latest,
                         checkpoint.load(repo_slug.replace("/", "_"), quiet=True),
                     )
                     print(f"\n[{repo_slug}] Since: {since or '(all)'} ({why})", flush=True)
@@ -791,6 +828,8 @@ def main(argv: list[str] | None = None) -> None:
                 )
                 for k in totals:
                     totals[k] += stats.get(k, 0)
+                if stats.get("error"):
+                    failed_repos.append(repo_slug)
     except KeyboardInterrupt:
         print("\nExtraction interrupted by user.", flush=True)
         sys.exit(1)
@@ -804,6 +843,13 @@ def main(argv: list[str] | None = None) -> None:
     print(f"  PR-commit links:  {totals['pr_commits']:,}", flush=True)
     print(f"  API requests:     {client.request_count:,}", flush=True)
     print(f"{'='*60}", flush=True)
+
+    # A repo that failed keeps its checkpoint; the exit code tells the caller
+    # the run is not complete, so it runs again instead of counting it done.
+    if failed_repos:
+        print(f"FAILED repos ({len(failed_repos)}): {', '.join(failed_repos)}",
+              file=sys.stderr, flush=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

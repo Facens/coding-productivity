@@ -32,6 +32,39 @@ class TestIsBot:
         assert is_bot("GitLab CI", "gitlab@localhost")
 
 
+class TestPrivacyEmails:
+    def test_github_privacy_address_is_human(self):
+        assert not is_bot("aamoni", "255112225+aamoni@users.noreply.github.com")
+
+    def test_github_privacy_address_without_id_is_human(self):
+        assert not is_bot("Jane", "jane@users.noreply.github.com")
+
+    def test_gitlab_privacy_address_is_human(self):
+        assert not is_bot("J Doe", "jdoe@users.noreply.gitlab.com")
+
+    def test_self_hosted_gitlab_privacy_address_is_human(self):
+        assert not is_bot("J Doe", "jdoe@users.noreply.gitlab.example.com")
+
+    def test_human_login_ending_in_bot_is_human(self):
+        assert not is_bot("Tal", "12345+talbot@users.noreply.github.com")
+
+    def test_dependabot_privacy_address_is_bot(self):
+        assert is_bot("", "49699333+dependabot[bot]@users.noreply.github.com")
+
+    def test_github_actions_privacy_address_is_bot(self):
+        assert is_bot("", "41898282+github-actions[bot]@users.noreply.github.com")
+
+    def test_renovate_privacy_address_is_bot(self):
+        assert is_bot("", "29139614+renovate[bot]@users.noreply.github.com")
+        assert is_bot("", "29139614+anything@users.noreply.github.com")
+
+    def test_bare_service_addresses_are_bots(self):
+        assert is_bot("", "noreply@github.com")
+        assert is_bot("", "noreply@anthropic.com")
+        assert is_bot("", "no-reply@example.com")
+        assert is_bot("", "notifications@noreply.github.com")
+
+
 class TestDetectBots:
     def test_filters_bots_from_list(self):
         devs = [
