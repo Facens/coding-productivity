@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.3
+
+### Fixed
+
+- GitLab extraction dropped the last day of a range. `get_commits` passed `--until 2026-11-30` to GitLab as is, and GitLab reads a bare date as midnight, so commits of 30 November were never listed; a monthly run bounded by the month's last day lost that day every month. A bare date now means the end of that day (`T23:59:59Z`), as the GitHub client already did. A full timestamp is passed unchanged.
+
 ## 0.16.2
 
 Three extraction gaps lost real commits. Found on a production dataset: four repos added mid-month had no history for that month, a developer's commits were missing, and one GitLab run stored commits without their diffs.
