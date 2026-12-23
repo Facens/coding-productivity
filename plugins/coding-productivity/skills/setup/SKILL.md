@@ -1,6 +1,6 @@
 ---
 name: coding-productivity:setup
-description: 'Configure coding-productivity for your project. Auto-detects CLI tokens, selects repos, and writes .coding-productivity.env.'
+description: 'Configure coding-productivity for your project. Auto-detects CLI tokens, keeps them in the macOS keychain, selects repos, and writes .coding-productivity.env.'
 ---
 
 # coding-productivity Setup
@@ -11,7 +11,7 @@ Ask the user each question below using the platform's blocking question tool (e.
 
 ## Step 1: Check Existing Config
 
-Read `.coding-productivity.env` in the current directory. If it exists, display current settings (mask tokens: show only last 4 chars) and ask:
+Read `.coding-productivity.env` in the current directory. If it exists, display current settings (mask tokens: show only last 4 chars; an empty token line on macOS means the keychain, so check with `token_store.py check`) and ask:
 
 ```
 Settings file already exists. What would you like to do?
@@ -28,11 +28,19 @@ If "Modify a section": jump to Re-run Flow below.
 
 ## Step 2: Detect Platform and Token
 
-Auto-detect existing CLI authentication by running this via Bash:
+Find the plugin scripts directory, used as `{scripts_dir}` below:
 
 ```bash
-gh auth token 2>/dev/null && echo "PLATFORM=github" || glab config get token 2>/dev/null && echo "PLATFORM=gitlab" || echo "NONE"
+find ~/.claude/plugins -path '*/coding-productivity/scripts/detect_token.py' 2>/dev/null | head -1 | xargs dirname
 ```
+
+Auto-detect an existing token (keychain, CLI, environment) without printing it:
+
+```bash
+python3 {scripts_dir}/detect_token.py github >/dev/null && echo "PLATFORM=github" || { python3 {scripts_dir}/detect_token.py gitlab >/dev/null && echo "PLATFORM=gitlab"; } || echo "NONE"
+```
+
+For a self-hosted GitLab, add `--url {gitlab_url}` to every `detect_token.py` and `token_store.py` call.
 
 **If a token is detected**, ask:
 
@@ -43,7 +51,7 @@ Found existing CLI authentication ({platform}). How would you like to proceed?
 2. Use a different platform or token - I'll provide one manually
 ```
 
-If option 1: store the token and detected platform. Skip to Step 3.
+If option 1: keep the detected platform and save the token as described under **Where the token is kept**. Skip to Step 3.
 
 **If no token detected**, or user chose option 2, ask:
 
@@ -56,7 +64,13 @@ Which Git platform do you use?
 
 If GitLab, also ask for GitLab URL (for self-hosted instances).
 
-Then ask the user to paste their API token. Validate it by running via Bash:
+Then get the API token. On macOS, ask the user to run this in their own terminal, so the token stays out of the conversation; it prompts for it without showing it:
+
+```bash
+python3 {scripts_dir}/token_store.py store gitlab --url {gitlab_url}   # or: store github
+```
+
+Elsewhere, ask the user to paste the token. Validate it by running via Bash (with a keychain token, use `$(python3 {scripts_dir}/token_store.py get gitlab --url {gitlab_url})` in place of `TOKEN`):
 
 - **GitHub**: `curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer TOKEN" https://api.github.com/user/repos?per_page=1`
 - **GitLab**: `curl -s -o /dev/null -w "%{http_code}" -H "PRIVATE-TOKEN: TOKEN" GITLAB_URL/api/v4/projects?membership=true&per_page=1`
@@ -67,9 +81,17 @@ A `200` means valid. On failure, explain:
 
 Retry until validation succeeds.
 
+**Where the token is kept.** On macOS, keep it in the login keychain and leave `GITHUB_TOKEN` / `GITLAB_TOKEN` empty in the settings file. To move a detected token there:
+
+```bash
+python3 {scripts_dir}/detect_token.py github | python3 {scripts_dir}/token_store.py store github
+```
+
+(For GitLab, use `gitlab --url {gitlab_url}` in both commands.) On other systems, or if the user prefers the file, or if saving fails, write the token in the settings file. A token in the file wins over the keychain, so when moving an existing setup to the keychain, empty that line.
+
 ## Step 3: Repository Selection
 
-Fetch the full list of accessible repositories using the validated token:
+Fetch the full list of accessible repositories using the validated token (from the keychain: `$(python3 {scripts_dir}/token_store.py get ...)` in place of `TOKEN`; never print it):
 
 - **GitHub**: `curl -s -H "Authorization: Bearer TOKEN" "https://api.github.com/user/repos?per_page=100&type=all"` — extract `full_name`
 - **GitLab**: `curl -s -H "PRIVATE-TOKEN: TOKEN" "GITLAB_URL/api/v4/projects?membership=true&per_page=100"` — extract `path_with_namespace`
@@ -178,7 +200,7 @@ DATE_FIELD=committed_date
 MIN_ACTIVE_COMMITS=1
 ```
 
-Leave keys blank when not applicable. `DATE_FIELD` is `committed_date` (the date a commit reached the branch) unless the user wants to reproduce older figures, in which case write `authored_date`. Then run via Bash:
+Leave keys blank when not applicable, and leave the token blank when it is in the keychain. `DATE_FIELD` is `committed_date` (the date a commit reached the branch) unless the user wants to reproduce older figures, in which case write `authored_date`. Then run via Bash:
 
 ```bash
 chmod 600 .coding-productivity.env
@@ -197,7 +219,7 @@ Display summary (mask tokens) and warnings:
 Saved to .coding-productivity.env
 
 Platform:       {platform}
-Token:          ****{last4}  [validated]
+Token:          ****{last4}  [validated, in {keychain or settings file}]
 Repositories:   {count} selected
 Storage:        {backend}
 Anonymization:  {Enabled/Disabled}

@@ -114,6 +114,14 @@ class Config:
                 result.append((left, right))
         return result
 
+    def _token(self, key: str, platform: str) -> str | None:
+        """The token from the file, else from the macOS keychain."""
+        val = self._get(key)
+        if val and val.strip():
+            return val
+        from . import keychain  # local import: keeps config import-light
+        return keychain.get(keychain.host_for(platform, self.GITLAB_URL))
+
     # ── Typed accessors ──────────────────────────────────────────────────
 
     @property
@@ -122,11 +130,11 @@ class Config:
 
     @property
     def GITHUB_TOKEN(self) -> str | None:
-        return self._get("GITHUB_TOKEN")
+        return self._token("GITHUB_TOKEN", "github")
 
     @property
     def GITLAB_TOKEN(self) -> str | None:
-        return self._get("GITLAB_TOKEN")
+        return self._token("GITLAB_TOKEN", "gitlab")
 
     @property
     def GITLAB_URL(self) -> str | None:
@@ -283,9 +291,11 @@ class Config:
             errors.append(f"PLATFORM must be 'github' or 'gitlab', got '{platform}'.")
 
         if platform == "github" and not self.GITHUB_TOKEN:
-            errors.append("GITHUB_TOKEN is required when PLATFORM=github.")
+            errors.append("GITHUB_TOKEN is required when PLATFORM=github "
+                          "(in the file or in the macOS keychain).")
         if platform == "gitlab" and not self.GITLAB_TOKEN:
-            errors.append("GITLAB_TOKEN is required when PLATFORM=gitlab.")
+            errors.append("GITLAB_TOKEN is required when PLATFORM=gitlab "
+                          "(in the file or in the macOS keychain).")
         if platform == "gitlab" and not self.GITLAB_URL:
             errors.append("GITLAB_URL is required when PLATFORM=gitlab.")
 

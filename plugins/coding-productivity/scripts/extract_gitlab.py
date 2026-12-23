@@ -485,7 +485,7 @@ def run(
     # ── Validate config ──────────────────────────────────────────────────
     token = config.GITLAB_TOKEN
     if not token:
-        print("Error: GITLAB_TOKEN is not set in the config file.", flush=True)
+        print("Error: GITLAB_TOKEN is not set in the config file or the keychain.", flush=True)
         sys.exit(1)
 
     base_url = config.GITLAB_URL or "https://gitlab.com"

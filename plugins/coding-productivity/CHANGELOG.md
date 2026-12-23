@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+### Added
+
+- The GitHub or GitLab token can be kept in the macOS login keychain. Leave `GITHUB_TOKEN` / `GITLAB_TOKEN` empty and save it with `scripts/token_store.py store github|gitlab [--url URL]`. A token written in `.coding-productivity.env` still works and wins over the keychain. Setup now saves the token to the keychain on macOS, and its token detection no longer prints the token it finds.
+
 ## 0.16.3
 
 ### Fixed

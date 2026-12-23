@@ -741,7 +741,7 @@ def main(argv: list[str] | None = None) -> None:
 
     token = cfg.GITHUB_TOKEN
     if not token:
-        print("Error: GITHUB_TOKEN not set in config.", file=sys.stderr)
+        print("Error: GITHUB_TOKEN not set in config or keychain.", file=sys.stderr)
         sys.exit(1)
 
     # ── Repos ─────────────────────────────────────────────────────────────
