@@ -73,6 +73,29 @@ Or run each step individually:
 
 All config lives in `.coding-productivity.env` (created by setup, gitignored automatically). See [references/example.env](references/example.env) for all options.
 
+### Where the access token is kept
+
+Setup asks where to keep the GitHub or GitLab token:
+
+| Where | Token line in `.coding-productivity.env` | Scheduled runs |
+|---|---|---|
+| Settings file (any system) | the token | yes |
+| 1Password (any system with the `op` tool) | `"op://vault/item/field"` | only with a service account |
+| macOS keychain | empty | yes, while the login keychain is unlocked |
+
+What the line holds wins over the keychain, so existing setups need no change. The Anthropic API key and the pseudonymization key stay in the file.
+
+**1Password.** Copy the field's secret reference from the 1Password app and write it as the token. With several accounts, set `OP_ACCOUNT` to the account's address. Only extraction reads the token, once per run, and 1Password asks you to approve it. A run with nobody present needs a [service account](https://developer.1password.com/docs/service-accounts/) in `OP_SERVICE_ACCOUNT_TOKEN`; it cannot read Personal, Private or Employee vaults.
+
+**Keychain.** Leave the token line empty and run:
+
+```bash
+python3 scripts/token_store.py store gitlab --url https://gitlab.example.com   # hidden prompt
+python3 scripts/token_store.py check gitlab --url https://gitlab.example.com
+```
+
+There is one entry per server (service `coding-productivity`, account = host name), shared by every project on that server. To move an existing setup, store the token, then empty the line.
+
 ### Storage Backends
 
 | Backend | When to use | Setup |

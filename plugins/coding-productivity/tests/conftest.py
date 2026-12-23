@@ -11,6 +11,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 
+@pytest.fixture(autouse=True)
+def _no_real_keychain(monkeypatch):
+    """Keep tests away from the developer's own keychain."""
+    monkeypatch.setenv("CODING_PRODUCTIVITY_NO_KEYCHAIN", "1")
+
+
 @pytest.fixture
 def tmp_dir():
     """Provide a temporary directory that's cleaned up after the test."""

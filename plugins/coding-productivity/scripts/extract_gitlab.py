@@ -33,6 +33,7 @@ from urllib.parse import quote as urlquote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib.config import Config
+from lib.onepassword import OnePasswordError
 from lib.storage import get_storage
 from lib.gitlab_client import GitLabClient
 from lib import bots, checkpoint, anonymize, coverage, merge_requests, watermark
@@ -483,9 +484,13 @@ def run(
     """
 
     # ── Validate config ──────────────────────────────────────────────────
-    token = config.GITLAB_TOKEN
+    try:
+        token = config.GITLAB_TOKEN
+    except OnePasswordError as exc:
+        print(f"Error: {exc}", flush=True)
+        sys.exit(1)
     if not token:
-        print("Error: GITLAB_TOKEN is not set in the config file.", flush=True)
+        print("Error: GITLAB_TOKEN is not set in the config file or the keychain.", flush=True)
         sys.exit(1)
 
     base_url = config.GITLAB_URL or "https://gitlab.com"

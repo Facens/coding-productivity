@@ -12,9 +12,15 @@ import shutil
 import subprocess
 import sys
 
+from lib import keychain
+
 
 def detect_github_token() -> str | None:
-    """Try gh CLI first, then GITHUB_TOKEN env var."""
+    """Try the keychain, then gh CLI, then GITHUB_TOKEN env var."""
+    stored = keychain.get(keychain.host_for("github"))
+    if stored:
+        return stored
+
     gh = shutil.which("gh")
     if gh:
         try:
@@ -36,7 +42,11 @@ def detect_github_token() -> str | None:
 
 
 def detect_gitlab_token(gitlab_url: str = "https://gitlab.com") -> str | None:
-    """Try glab CLI first, then GITLAB_TOKEN env var."""
+    """Try the keychain, then glab CLI, then GITLAB_TOKEN env var."""
+    stored = keychain.get(keychain.host_for("gitlab", gitlab_url))
+    if stored:
+        return stored
+
     glab = shutil.which("glab")
     if glab:
         try:
