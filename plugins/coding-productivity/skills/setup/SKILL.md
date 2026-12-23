@@ -1,6 +1,6 @@
 ---
 name: coding-productivity:setup
-description: 'Configure coding-productivity for your project. Auto-detects CLI tokens, keeps them in the settings file or the macOS keychain, selects repos, and writes .coding-productivity.env.'
+description: 'Configure coding-productivity for your project. Auto-detects CLI tokens, keeps them in the settings file, 1Password or the macOS keychain, selects repos, and writes .coding-productivity.env.'
 ---
 
 # coding-productivity Setup
@@ -11,7 +11,7 @@ Ask the user each question below using the platform's blocking question tool (e.
 
 ## Step 1: Check Existing Config
 
-Read `.coding-productivity.env` in the current directory. If it exists, display current settings (mask tokens: show only last 4 chars; an empty token line on macOS means the keychain, so check with `token_store.py check`) and ask:
+Read `.coding-productivity.env` in the current directory. If it exists, display current settings (mask tokens: show only last 4 chars; an `op://` value is a 1Password reference, show it whole; an empty token line on macOS means the keychain, so check with `token_store.py check`) and ask:
 
 ```
 Settings file already exists. What would you like to do?
@@ -70,9 +70,10 @@ Ask **Where to keep the token** below, then get it:
   ```bash
   python3 {scripts_dir}/token_store.py store gitlab --url {gitlab_url}   # or: store github
   ```
+- **1Password**: ask for the reference, as described below.
 - **Settings file**: ask the user to paste the token. Step 5 writes it in the file.
 
-Validate the token by running via Bash. In place of `TOKEN`, use `$(python3 {scripts_dir}/token_store.py get ...)` for a keychain token, `$(python3 {scripts_dir}/detect_token.py ...)` for a detected one, or the pasted token:
+Validate the token by running via Bash. In place of `TOKEN`, use `$(python3 {scripts_dir}/token_store.py get ...)` for a keychain token, `$(op read "op://vault/item/field")` for one in 1Password (with `--account` if set), `$(python3 {scripts_dir}/detect_token.py ...)` for a detected one, or the pasted token:
 
 - **GitHub**: `curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer TOKEN" https://api.github.com/user/repos?per_page=1`
 - **GitLab**: `curl -s -o /dev/null -w "%{http_code}" -H "PRIVATE-TOKEN: TOKEN" GITLAB_URL/api/v4/projects?membership=true&per_page=1`
@@ -85,21 +86,21 @@ Retry until validation succeeds.
 
 ### Where to keep the token
 
-The keychain is optional. On macOS, ask:
+Ask, leaving out the keychain when not on macOS:
 
 ```
 Where should the access token be kept?
 
-1. macOS keychain (Recommended) - Not stored as plain text
-2. Settings file - In .coding-productivity.env, readable only by you
+1. macOS keychain (Recommended on a Mac) - Not stored as plain text
+2. 1Password - The settings file holds a reference, not the token
+3. Settings file - In .coding-productivity.env, readable only by you
 ```
 
-On other systems, do not ask: use the settings file.
-
 - **Keychain**: leave `GITHUB_TOKEN` / `GITLAB_TOKEN` empty in the settings file. For a detected token, run `python3 {scripts_dir}/detect_token.py github | python3 {scripts_dir}/token_store.py store github` (for GitLab, `gitlab --url {gitlab_url}` in both commands). If saving fails, say so and offer the settings file.
+- **1Password**: needs the `op` command-line tool (check with `op --version`). The token must already be in a 1Password item: ask the user to save it there, never create the item yourself. Ask for the reference (in the 1Password app, the menu next to the field has "Copy Secret Reference") and write it as the token, in quotes: `GITLAB_TOKEN="op://vault/item/field"`. If `op account list` shows more than one account, ask which and write its address in `OP_ACCOUNT`. Tell the user: 1Password asks for approval when an extraction starts, so a scheduled run with nobody present needs a service account (`OP_SERVICE_ACCOUNT_TOKEN` in its environment), which cannot read Personal, Private or Employee vaults.
 - **Settings file**: a detected token is added after the file is written, in Step 5.
 
-A token in the settings file wins over the keychain. To move an existing setup to the keychain, store the token, then empty its line.
+A token or reference in the settings file wins over the keychain. To move an existing setup to the keychain, store the token, then empty its line.
 
 ## Step 3: Repository Selection
 
@@ -181,6 +182,7 @@ Write `.coding-productivity.env` using the Write tool:
 PLATFORM={platform}
 GITHUB_TOKEN={github_token}
 GITLAB_TOKEN={gitlab_token}
+OP_ACCOUNT={onepassword_account_or_empty}
 GITLAB_URL={gitlab_url}
 GITLAB_CA_BUNDLE=
 
@@ -239,7 +241,7 @@ Display summary (mask tokens) and warnings:
 Saved to .coding-productivity.env
 
 Platform:       {platform}
-Token:          ****{last4}  [validated, in {keychain or settings file}]
+Token:          ****{last4}  [validated, in {keychain, 1Password or settings file}]
 Repositories:   {count} selected
 Storage:        {backend}
 Anonymization:  {Enabled/Disabled}

@@ -49,6 +49,7 @@ class Config:
 
         self._check_permissions()
         self._data: dict[str, str | None] = dotenv_values(self._path)
+        self._resolved: dict[str, str] = {}  # tokens read from 1Password, never saved
 
     # ── Permission check ─────────────────────────────────────────────────
 
@@ -115,12 +116,34 @@ class Config:
         return result
 
     def _token(self, key: str, platform: str) -> str | None:
-        """The token from the file, else from the macOS keychain."""
+        """The token from the file (as is, or through the 1Password reference
+        written there), else from the macOS keychain. Raises
+        ``OnePasswordError`` when a reference cannot be read."""
         val = self._get(key)
         if val and val.strip():
-            return val
+            from . import onepassword
+            if not onepassword.is_reference(val):
+                return val
+            if key not in self._resolved:  # ask 1Password once per run
+                self._resolved[key] = onepassword.read(val, self.OP_ACCOUNT)
+            return self._resolved[key]
         from . import keychain  # local import: keeps config import-light
         return keychain.get(keychain.host_for(platform, self.GITLAB_URL))
+
+    def _token_error(self, key: str, platform: str) -> str | None:
+        """What is wrong with a token setting. Checks the form of a 1Password
+        reference without reading it, so scripts that never use the token
+        do not ask for approval."""
+        from . import onepassword
+        val = self._get(key)
+        if onepassword.is_reference(val):
+            if onepassword.is_valid(val):
+                return None
+            return f"{key} is not a valid 1Password reference (op://vault/item/field)."
+        if self._token(key, platform):
+            return None
+        return (f"{key} is required when PLATFORM={platform} (a token or a 1Password "
+                "reference in the file, or a token in the macOS keychain).")
 
     # ── Typed accessors ──────────────────────────────────────────────────
 
@@ -135,6 +158,12 @@ class Config:
     @property
     def GITLAB_TOKEN(self) -> str | None:
         return self._token("GITLAB_TOKEN", "gitlab")
+
+    @property
+    def OP_ACCOUNT(self) -> str | None:
+        """1Password account for ``op://`` references, when there are several."""
+        val = self._get("OP_ACCOUNT")
+        return val.strip() if val and val.strip() else None
 
     @property
     def GITLAB_URL(self) -> str | None:
@@ -272,6 +301,7 @@ class Config:
     def update(self, key: str, value: str) -> None:
         """Update a single key in-memory and on disk."""
         self._data[key] = value
+        self._resolved.clear()
         set_key(str(self._path), key, value)
 
     # ── Validation ───────────────────────────────────────────────────────
@@ -290,12 +320,10 @@ class Config:
         elif platform not in ("github", "gitlab"):
             errors.append(f"PLATFORM must be 'github' or 'gitlab', got '{platform}'.")
 
-        if platform == "github" and not self.GITHUB_TOKEN:
-            errors.append("GITHUB_TOKEN is required when PLATFORM=github "
-                          "(in the file or in the macOS keychain).")
-        if platform == "gitlab" and not self.GITLAB_TOKEN:
-            errors.append("GITLAB_TOKEN is required when PLATFORM=gitlab "
-                          "(in the file or in the macOS keychain).")
+        if platform in ("github", "gitlab"):
+            token_error = self._token_error(f"{platform.upper()}_TOKEN", platform)
+            if token_error:
+                errors.append(token_error)
         if platform == "gitlab" and not self.GITLAB_URL:
             errors.append("GITLAB_URL is required when PLATFORM=gitlab.")
 

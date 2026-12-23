@@ -4,7 +4,9 @@
 
 ### Added
 
-- The GitHub or GitLab token can optionally be kept in the macOS login keychain. Leave `GITHUB_TOKEN` / `GITLAB_TOKEN` empty and save it with `scripts/token_store.py store github|gitlab [--url URL]`. A token written in `.coding-productivity.env` works as before and wins over the keychain. On macOS setup asks where to keep the token; elsewhere it uses the settings file. Setup no longer prints the token it detects.
+- The GitHub or GitLab token can optionally be kept in the macOS login keychain. Leave `GITHUB_TOKEN` / `GITLAB_TOKEN` empty and save it with `scripts/token_store.py store github|gitlab [--url URL]`. A token written in `.coding-productivity.env` works as before and wins over the keychain. Setup no longer prints the token it detects.
+- `GITHUB_TOKEN` / `GITLAB_TOKEN` can hold a 1Password secret reference (`op://vault/item/field`), read with the `op` command-line tool when an extraction starts. `OP_ACCOUNT` picks the account when there are several. A scheduled run needs a 1Password service account.
+- Setup asks where to keep the token: macOS keychain, 1Password or the settings file.
 
 ## 0.16.3
 

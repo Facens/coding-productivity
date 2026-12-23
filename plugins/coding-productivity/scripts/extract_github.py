@@ -34,6 +34,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPT_DIR))
 
 from lib.config import Config
+from lib.onepassword import OnePasswordError
 from lib.storage import get_storage, Storage
 from lib.github_client import GitHubClient
 from lib import checkpoint
@@ -739,7 +740,11 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Config error: {err}", file=sys.stderr)
         sys.exit(1)
 
-    token = cfg.GITHUB_TOKEN
+    try:
+        token = cfg.GITHUB_TOKEN
+    except OnePasswordError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
     if not token:
         print("Error: GITHUB_TOKEN not set in config or keychain.", file=sys.stderr)
         sys.exit(1)
