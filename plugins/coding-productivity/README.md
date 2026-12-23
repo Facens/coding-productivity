@@ -73,16 +73,16 @@ Or run each step individually:
 
 All config lives in `.coding-productivity.env` (created by setup, gitignored automatically). See [references/example.env](references/example.env) for all options.
 
-### Access token in the macOS keychain
+### Where the access token is kept
 
-On macOS the GitHub or GitLab token does not have to sit in the settings file. Setup saves it in the login keychain and leaves the line empty. To do it by hand:
+The GitHub or GitLab token goes in `.coding-productivity.env` (any system) or, optionally, in the macOS login keychain. On macOS setup asks which. To use the keychain by hand, leave the token line empty and run:
 
 ```bash
 python3 scripts/token_store.py store gitlab --url https://gitlab.example.com   # hidden prompt
 python3 scripts/token_store.py check gitlab --url https://gitlab.example.com
 ```
 
-There is one entry per server (service `coding-productivity`, account = host name), shared by every project on that server. A token written in `.coding-productivity.env` still works and wins over the keychain, so for an existing setup: store the token, then empty the line. The Anthropic API key and the pseudonymization key stay in the file.
+There is one entry per server (service `coding-productivity`, account = host name), shared by every project on that server. A token written in `.coding-productivity.env` wins over the keychain, so existing setups need no change; to move one, store the token, then empty the line. The Anthropic API key and the pseudonymization key stay in the file.
 
 A run that cannot open the login keychain (locked, for example over SSH) needs the token in the file.
 

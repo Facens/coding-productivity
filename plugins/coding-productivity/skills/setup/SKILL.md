@@ -1,6 +1,6 @@
 ---
 name: coding-productivity:setup
-description: 'Configure coding-productivity for your project. Auto-detects CLI tokens, keeps them in the macOS keychain, selects repos, and writes .coding-productivity.env.'
+description: 'Configure coding-productivity for your project. Auto-detects CLI tokens, keeps them in the settings file or the macOS keychain, selects repos, and writes .coding-productivity.env.'
 ---
 
 # coding-productivity Setup
@@ -51,7 +51,7 @@ Found existing CLI authentication ({platform}). How would you like to proceed?
 2. Use a different platform or token - I'll provide one manually
 ```
 
-If option 1: keep the detected platform and save the token as described under **Where the token is kept**. Skip to Step 3.
+If option 1: keep the detected platform, ask **Where to keep the token** below, then skip to Step 3.
 
 **If no token detected**, or user chose option 2, ask:
 
@@ -64,13 +64,15 @@ Which Git platform do you use?
 
 If GitLab, also ask for GitLab URL (for self-hosted instances).
 
-Then get the API token. On macOS, ask the user to run this in their own terminal, so the token stays out of the conversation; it prompts for it without showing it:
+Ask **Where to keep the token** below, then get it:
 
-```bash
-python3 {scripts_dir}/token_store.py store gitlab --url {gitlab_url}   # or: store github
-```
+- **Keychain**: ask the user to run this in their own terminal. It prompts for the token without showing it, so it stays out of the conversation:
+  ```bash
+  python3 {scripts_dir}/token_store.py store gitlab --url {gitlab_url}   # or: store github
+  ```
+- **Settings file**: ask the user to paste the token. Step 5 writes it in the file.
 
-Elsewhere, ask the user to paste the token. Validate it by running via Bash (with a keychain token, use `$(python3 {scripts_dir}/token_store.py get gitlab --url {gitlab_url})` in place of `TOKEN`):
+Validate the token by running via Bash. In place of `TOKEN`, use `$(python3 {scripts_dir}/token_store.py get ...)` for a keychain token, `$(python3 {scripts_dir}/detect_token.py ...)` for a detected one, or the pasted token:
 
 - **GitHub**: `curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer TOKEN" https://api.github.com/user/repos?per_page=1`
 - **GitLab**: `curl -s -o /dev/null -w "%{http_code}" -H "PRIVATE-TOKEN: TOKEN" GITLAB_URL/api/v4/projects?membership=true&per_page=1`
@@ -81,17 +83,27 @@ A `200` means valid. On failure, explain:
 
 Retry until validation succeeds.
 
-**Where the token is kept.** On macOS, keep it in the login keychain and leave `GITHUB_TOKEN` / `GITLAB_TOKEN` empty in the settings file. To move a detected token there:
+### Where to keep the token
 
-```bash
-python3 {scripts_dir}/detect_token.py github | python3 {scripts_dir}/token_store.py store github
+The keychain is optional. On macOS, ask:
+
+```
+Where should the access token be kept?
+
+1. macOS keychain (Recommended) - Not stored as plain text
+2. Settings file - In .coding-productivity.env, readable only by you
 ```
 
-(For GitLab, use `gitlab --url {gitlab_url}` in both commands.) On other systems, or if the user prefers the file, or if saving fails, write the token in the settings file. A token in the file wins over the keychain, so when moving an existing setup to the keychain, empty that line.
+On other systems, do not ask: use the settings file.
+
+- **Keychain**: leave `GITHUB_TOKEN` / `GITLAB_TOKEN` empty in the settings file. For a detected token, run `python3 {scripts_dir}/detect_token.py github | python3 {scripts_dir}/token_store.py store github` (for GitLab, `gitlab --url {gitlab_url}` in both commands). If saving fails, say so and offer the settings file.
+- **Settings file**: a detected token is added after the file is written, in Step 5.
+
+A token in the settings file wins over the keychain. To move an existing setup to the keychain, store the token, then empty its line.
 
 ## Step 3: Repository Selection
 
-Fetch the full list of accessible repositories using the validated token (from the keychain: `$(python3 {scripts_dir}/token_store.py get ...)` in place of `TOKEN`; never print it):
+Fetch the full list of accessible repositories using the validated token (in place of `TOKEN`, the same command substitution as in Step 2; never print it):
 
 - **GitHub**: `curl -s -H "Authorization: Bearer TOKEN" "https://api.github.com/user/repos?per_page=100&type=all"` — extract `full_name`
 - **GitLab**: `curl -s -H "PRIVATE-TOKEN: TOKEN" "GITLAB_URL/api/v4/projects?membership=true&per_page=100"` — extract `path_with_namespace`
@@ -205,6 +217,14 @@ Leave keys blank when not applicable, and leave the token blank when it is in th
 ```bash
 chmod 600 .coding-productivity.env
 ```
+
+If a detected token goes in the settings file, leave its line empty above and fill it with this, which does not print it:
+
+```bash
+python3 {scripts_dir}/detect_token.py github | python3 {scripts_dir}/token_store.py store github --env-file .coding-productivity.env
+```
+
+(For GitLab, `gitlab --url {gitlab_url}` in both commands.)
 
 Add to `.gitignore` (create if needed):
 ```

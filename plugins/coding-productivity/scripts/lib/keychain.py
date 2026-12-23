@@ -25,6 +25,10 @@ _NOT_FOUND = 44  # errSecItemNotFound, as `security` reports it
 _SAFE = re.compile(r"[A-Za-z0-9._~:+/=-]+")
 
 
+def is_safe(value: str) -> bool:
+    return bool(_SAFE.fullmatch(value))
+
+
 def available() -> bool:
     if os.environ.get("CODING_PRODUCTIVITY_NO_KEYCHAIN"):
         return False
@@ -80,7 +84,7 @@ def store(host: str, token: str) -> None:
     if not available():
         raise RuntimeError("The macOS keychain is not available on this system.")
     for name, value in (("host", host), ("token", token)):
-        if not _SAFE.fullmatch(value):
+        if not is_safe(value):
             raise ValueError(f"The {name} is empty or has unexpected characters.")
     _run(
         ["-i"],

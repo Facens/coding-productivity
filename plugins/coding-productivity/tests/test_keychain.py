@@ -119,3 +119,32 @@ def test_token_store_cli(security, monkeypatch, capsys):
 
 def test_skipped_when_turned_off():
     assert keychain.get("github.com") is None
+
+
+@pytest.mark.parametrize("before, after", [
+    ("PLATFORM=github\nGITHUB_TOKEN=old\nREPOS=a/b\n", "PLATFORM=github\nGITHUB_TOKEN=ghp_new1\nREPOS=a/b\n"),
+    ("PLATFORM=github\n", "PLATFORM=github\nGITHUB_TOKEN=ghp_new1\n"),
+    (None, "GITHUB_TOKEN=ghp_new1\n"),
+])
+def test_store_in_settings_file_without_a_keychain(tmp_dir, monkeypatch, capsys, before, after):
+    """The keychain is turned off here (conftest), as on Linux."""
+    import io
+    path = tmp_dir / ".coding-productivity.env"
+    if before is not None:
+        path.write_text(before)
+        path.chmod(0o644)
+    monkeypatch.setattr("sys.stdin", io.StringIO("ghp_new1\n"))
+    assert token_store.main(["store", "github", "--env-file", str(path)]) == 0
+    assert path.read_text() == after
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert Config(path).GITHUB_TOKEN == "ghp_new1"
+    assert "ghp_new1" not in capsys.readouterr().out
+
+
+def test_empty_token_leaves_the_settings_file_alone(tmp_dir, monkeypatch):
+    import io
+    path = tmp_dir / ".coding-productivity.env"
+    path.write_text("GITHUB_TOKEN=old\n")
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert token_store.main(["store", "github", "--env-file", str(path)]) == 1
+    assert path.read_text() == "GITHUB_TOKEN=old\n"
